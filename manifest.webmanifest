@@ -1,0 +1,16 @@
+{
+  "name": "เลขาตัดสไลด์",
+  "short_name": "ตัดสไลด์",
+  "description": "ตัดเฉพาะเนื้อหาตรงกลางของสไลด์ PDF ทุกหน้า พร้อมบอกหัวข้อ ทำงานออฟไลน์",
+  "lang": "th",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f2ee",
+  "theme_color": "#1f5f74",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>เลขาตัดสไลด์</title>
+<meta name="theme-color" content="#1f5f74">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="ตัดสไลด์">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <img src="icons/icon-192.png" alt="" width="36" height="36">
+    <div>
+      <h1>เลขาตัดสไลด์</h1>
+      <p class="sub">ตัดเฉพาะเนื้อหาตรงกลางทุกหน้า · ทำงานในเครื่อง ไม่ต้องใช้เน็ต</p>
+    </div>
+  </div>
+  <div class="controls">
+    <label class="dpi">ความคมชัด
+      <select id="dpi">
+        <option value="150">150 dpi (ไฟล์เล็ก)</option>
+        <option value="200" selected>200 dpi (แนะนำ)</option>
+        <option value="300">300 dpi (คมมาก)</option>
+      </select>
+    </label>
+    <label class="btn primary" id="pickLabel">
+      <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+      เลือกไฟล์ PDF
+    </label>
+  </div>
+</header>
+
+<main>
+  <section id="empty" class="empty">
+    <div class="drop" id="drop">
+      <p class="big">แตะ <b>เลือกไฟล์ PDF</b> หรือลากไฟล์มาวางตรงนี้</p>
+      <p>Export สไลด์ที่จดแล้วจาก GoodNotes / Notability เป็น PDF ก่อน ลายมือและไฮไลต์จะติดมาในภาพด้วย</p>
+    </div>
+  </section>
+
+  <section id="work" hidden>
+    <div class="status">
+      <div class="status-text"><b id="fname"></b> <span id="stage"></span></div>
+      <div class="bar"><div id="barFill"></div></div>
+    </div>
+    <p class="hint" id="hint" hidden>แตะชื่อหัวข้อเพื่อแก้ไข · แตะภาพเพื่อดูขนาดเต็ม · กดค้างที่ภาพเพื่อบันทึก/คัดลอก หรือลากภาพไปวางใน GoodNotes (Split View)</p>
+    <div id="results"></div>
+  </section>
+</main>
+
+<footer class="actions" id="actions" hidden>
+  <button class="btn" id="btnShare">บันทึกภาพทั้งหมด</button>
+  <button class="btn primary" id="btnZip">บันทึกเป็น zip</button>
+</footer>
+
+<div class="viewer" id="viewer" hidden>
+  <img id="viewerImg" alt="">
+  <p id="viewerCap"></p>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
