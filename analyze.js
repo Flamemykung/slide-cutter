@@ -7,6 +7,14 @@
 export const DIFF_T = 40; // ความต่างสีขั้นต่ำที่ถือว่า "มีของ"
 export const PAD = 6;     // ระยะเผื่อรอบกรอบ (pt)
 
+// ขอบเขตการตัด: เอาเฉพาะของที่อยู่ "ช่วงกลางสไลด์"
+// ก้อนเนื้อหาที่อยู่ในขอบสไลด์ทั้งก้อน (เช่น อ้างอิงตัวเล็กท้ายสไลด์ โลโก้มุมจอ) จะไม่เอา
+// แต่ถ้าก้อนนั้นต่อเนื่องเข้ามาถึงช่วงกลาง จะเอามาทั้งก้อน
+export const EDGE_X = 0.05;      // ขอบซ้าย/ขวา 5% ของความกว้าง
+export const EDGE_TOP = 0.04;    // ขอบบน 4% (หน้าที่ไม่มีแถบหัวข้อ)
+export const EDGE_BOTTOM = 0.9;  // ล่างกว่า 90% ของความสูง = ขอบล่าง (แถบอ้างอิง)
+export const CELL = 4;           // ขนาดช่องตาราง (px) ที่ใช้จับกลุ่มเนื้อหาเป็นก้อน
+
 // ------------------------------------------------------------------ helpers
 const pyRound = (x) => {
   const f = Math.floor(x);
@@ -79,6 +87,124 @@ function clearRect(mask, w, h, x0, y0, x1, y1) {
   x0 = Math.max(0, x0); y0 = Math.max(0, y0);
   x1 = Math.min(w, x1); y1 = Math.min(h, y1);
   for (let y = y0; y < y1; y++) mask.fill(0, y * w + x0, Math.max(y * w + x0, y * w + x1));
+}
+
+/**
+ * เก็บเฉพาะก้อนเนื้อหาที่มีบางส่วนอยู่ในช่วงกลางสไลด์ ก้อนที่อยู่ในขอบทั้งก้อนจะถูกทิ้ง
+ * (ก้อน = พิกเซลที่อยู่ติดกันในตารางช่องละ CELL px แบบ 8 ทิศ)
+ */
+export function keepCentral(mask, W, H, top) {
+  const gw = Math.ceil(W / CELL), gh = Math.ceil(H / CELL);
+  const grid = new Uint8Array(gw * gh);
+  for (let y = 0; y < H; y++) {
+    const gy = ((y / CELL) | 0) * gw;
+    for (let x = 0; x < W; x++) if (mask[y * W + x]) grid[gy + ((x / CELL) | 0)] = 1;
+  }
+  const yTop = Math.max(top, H * EDGE_TOP), yBot = H * EDGE_BOTTOM;
+  const xL = W * EDGE_X, xR = W * (1 - EDGE_X);
+  const central = (gx, gy) => {
+    const cx = (gx + 0.5) * CELL, cy = (gy + 0.5) * CELL;
+    return cy >= yTop && cy <= yBot && cx >= xL && cx <= xR;
+  };
+  const keep = new Uint8Array(gw * gh), seen = new Uint8Array(gw * gh);
+  const stack = [], comp = [];
+  for (let s = 0; s < grid.length; s++) {
+    if (!grid[s] || seen[s]) continue;
+    seen[s] = 1;
+    stack.push(s);
+    comp.length = 0;
+    let hit = false;
+    while (stack.length) {
+      const c = stack.pop();
+      comp.push(c);
+      const cy = (c / gw) | 0, cx = c - cy * gw;
+      if (!hit && central(cx, cy)) hit = true;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = cy + dy;
+        if (yy < 0 || yy >= gh) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = cx + dx;
+          if (xx < 0 || xx >= gw) continue;
+          const k = yy * gw + xx;
+          if (grid[k] && !seen[k]) { seen[k] = 1; stack.push(k); }
+        }
+      }
+    }
+    if (hit) for (const c of comp) keep[c] = 1;
+  }
+  const out = new Uint8Array(W * H);
+  let any = false;
+  for (let y = 0; y < H; y++) {
+    const gy = ((y / CELL) | 0) * gw;
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (mask[i] && keep[gy + ((x / CELL) | 0)]) { out[i] = 1; any = true; }
+    }
+  }
+  return any ? out : mask; // ถ้าทุกอย่างอยู่ที่ขอบ ใช้แบบเดิม
+}
+
+/** ลบพิกเซลที่เป็นส่วนตกแต่งเดิมของไฟล์ (สีตรงกับ median ทั้งไฟล์) ออกจาก mask */
+function dropChrome(mask, img, chrome) {
+  if (!chrome) return mask;
+  const { med, where } = chrome;
+  const d = img.data, m = med.data;
+  const out = mask.slice();
+  for (let i = 0, p = 0; i < out.length; i++, p += 4) {
+    if (!out[i] || !where[i]) continue;
+    if (Math.max(Math.abs(d[p] - m[p]), Math.abs(d[p + 1] - m[p + 1]), Math.abs(d[p + 2] - m[p + 2])) <= DIFF_T) out[i] = 0;
+  }
+  return out;
+}
+
+/** พิกเซลของแถบตกแต่งที่มีสี (ไม่ใช่สีพื้น) ในหน้านี้ — ใช้กันไม่ให้ระยะเผื่อ PAD ล้ำเข้าไปในแถบ */
+function decoMask(img, chrome) {
+  const n = img.w * img.h;
+  const out = new Uint8Array(n);
+  if (!chrome) return out;
+  const { med, where } = chrome;
+  const m = med.data, d = img.data;
+  const hist = new Uint32Array(32768);
+  let any = false;
+  for (let i = 0, p = 0; i < n; i++, p += 4)
+    if (where[i]) { hist[(m[p] >> 3) * 1024 + (m[p + 1] >> 3) * 32 + (m[p + 2] >> 3)]++; any = true; }
+  if (!any) return out;
+  let k = 0;
+  for (let j = 1; j < hist.length; j++) if (hist[j] > hist[k]) k = j;
+  const bg = [(k >> 10) * 8 + 4, ((k >> 5) & 31) * 8 + 4, (k & 31) * 8 + 4];
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    if (!where[i]) continue;
+    const same = Math.max(Math.abs(d[p] - m[p]), Math.abs(d[p + 1] - m[p + 1]), Math.abs(d[p + 2] - m[p + 2])) <= DIFF_T;
+    const colored = Math.max(Math.abs(m[p] - bg[0]), Math.abs(m[p + 1] - bg[1]), Math.abs(m[p + 2] - bg[2])) > DIFF_T;
+    if (same && colored) out[i] = 1;
+  }
+  return out;
+}
+
+/** ขยายกรอบออกไป PAD ทุกด้าน แต่หยุดก่อนถึงแถบตกแต่ง (แถบหัว/แถบท้ายสไลด์) */
+function padBox(bb, top, W, H, deco) {
+  const [x0, y0, x1, y1] = bb;
+  const colBusy = (x) => {
+    if (y1 <= y0) return false;
+    let c = 0;
+    for (let y = y0; y < y1; y++) c += deco[y * W + x];
+    return c / (y1 - y0) > 0.3;
+  };
+  let nx0 = x0;
+  while (nx0 > Math.max(0, x0 - PAD) && !colBusy(nx0 - 1)) nx0--;
+  let nx1 = x1;
+  while (nx1 < Math.min(W, x1 + PAD) && !colBusy(nx1)) nx1++;
+  const rowBusy = (y) => {
+    if (nx1 <= nx0) return false;
+    let c = 0;
+    for (let x = nx0; x < nx1; x++) c += deco[y * W + x];
+    return c / (nx1 - nx0) > 0.3;
+  };
+  let ny0 = y0;
+  while (ny0 > Math.max(top, y0 - PAD) && !rowBusy(ny0 - 1)) ny0--;
+  let ny1 = y1;
+  while (ny1 < Math.min(H, y1 + PAD) && !rowBusy(ny1)) ny1++;
+  return [nx0, ny0, nx1, ny1];
 }
 
 /** median ต่อช่องสี ของรายการพิกเซล (เหมือน np.median: จำนวนคู่ = ค่าเฉลี่ยตัวกลางสองตัว) */
@@ -161,10 +287,9 @@ export function groupPages(imgs) {
 }
 
 /** ภาพแม่แบบ = median ของทุกหน้าในกลุ่ม (ทีละพิกเซลทีละช่องสี) */
-export function medianTemplate(imgs) {
+export function medianTemplate(imgs, y0 = 0, y1 = imgs[0].h, out = new Uint8ClampedArray(imgs[0].w * imgs[0].h * 4)) {
   const { w, h } = imgs[0];
   const n = imgs.length;
-  const out = new Uint8ClampedArray(w * h * 4);
   const buf = new Uint8Array(n);
   const datas = imgs.map((im) => im.data);
   const select = (k, lo, hi) => { // quickselect: ค่าที่ลำดับ k ใน buf[lo..hi]
@@ -180,7 +305,7 @@ export function medianTemplate(imgs) {
     }
     return buf[k];
   };
-  for (let p = 0; p < w * h * 4; p++) {
+  for (let p = y0 * w * 4; p < y1 * w * 4; p++) {
     if ((p & 3) === 3) { out[p] = 255; continue; }
     for (let k = 0; k < n; k++) buf[k] = datas[k][p];
     if (n % 2) out[p] = select((n - 1) >> 1, 0, n - 1);
@@ -218,13 +343,94 @@ export function headerBottomOf(t) {
   return { hb, bg };
 }
 
+/**
+ * ขอบล่างแถบหัวข้อแบบสำรอง (ใช้เมื่อ headerBottomOf หาไม่ได้ เพราะพื้นสไลด์ไม่ใช่สีเดียว):
+ * แถบหัวข้อ = แถวบนสุดที่ทุกหน้าเหมือนกัน และมีสีต่างจากพื้นหน้า
+ */
+export function staticHeaderBottom(imgs, t) {
+  const { w: W, h: H } = t;
+  const n = imgs.length;
+  const limit = Math.trunc(H * 0.3);
+  const hist = new Uint32Array(32768);
+  for (const im of imgs) {
+    const d = im.data;
+    for (let p = Math.trunc(H * 0.45) * W * 4, e = Math.trunc(H * 0.8) * W * 4; p < e; p += 4)
+      hist[(d[p] >> 3) * 1024 + (d[p + 1] >> 3) * 32 + (d[p + 2] >> 3)]++;
+  }
+  let k = 0;
+  for (let j = 1; j < hist.length; j++) if (hist[j] > hist[k]) k = j;
+  const bg = [(k >> 10) * 8 + 4, ((k >> 5) & 31) * 8 + 4, (k & 31) * 8 + 4]; // สีพื้นที่พบบ่อยสุด
+  const td = t.data;
+  let hb = 0, last = -1;
+  for (let y = 0; y < limit; y++) {
+    let c = 0;
+    for (let x = 0; x < W; x++) {
+      const p = (y * W + x) * 4;
+      if (Math.max(Math.abs(td[p] - bg[0]), Math.abs(td[p + 1] - bg[1]), Math.abs(td[p + 2] - bg[2])) <= 10) continue;
+      let near = 0;
+      for (const im of imgs) {
+        const d = im.data;
+        if (Math.max(Math.abs(d[p] - td[p]), Math.abs(d[p + 1] - td[p + 1]), Math.abs(d[p + 2] - td[p + 2])) <= 20) near++;
+      }
+      if (near / n >= 0.7) c++;
+    }
+    if (c / W >= 0.5) {
+      if (last >= 0 && y - last > H * 0.12) break;
+      hb = y + 1; last = y;
+    } else if (last < 0 && y > H * 0.05) break; // แถวบนสุดไม่ใช่แถบหัวข้อ
+  }
+  return hb;
+}
+
+/**
+ * ส่วนตกแต่งที่ซ้ำกันเกือบทุกหน้าของทั้งไฟล์ (แถบหัว/แถบท้าย/โลโก้) บริเวณบน 30% และล่าง 20%
+ * → Map(index → { med: ภาพ median ทั้งไฟล์, where: mask ตำแหน่งส่วนตกแต่ง })
+ */
+export async function docChrome(imgs, tick = async () => {}) {
+  const out = new Map();
+  const byShape = new Map();
+  imgs.forEach((im, i) => {
+    const key = `${im.w}x${im.h}`;
+    if (!byShape.has(key)) byShape.set(key, []);
+    byShape.get(key).push(i);
+  });
+  for (const idx of byShape.values()) {
+    if (idx.length < 3) continue;
+    const group = idx.map((i) => imgs[i]);
+    const { w: W, h: H } = group[0];
+    const med = { w: W, h: H, data: new Uint8ClampedArray(W * H * 4) };
+    const where = new Uint8Array(W * H);
+    for (const [a, b] of [[0, Math.trunc(H * 0.3)], [Math.trunc(H * 0.8), H]]) {
+      for (let y0 = a; y0 < b; y0 += 32) {
+        const y1 = Math.min(b, y0 + 32);
+        medianTemplate(group, y0, y1, med.data);
+        const m = med.data;
+        for (let i = y0 * W; i < y1 * W; i++) {
+          const p = i * 4;
+          let agree = 0;
+          for (const im of group) {
+            const d = im.data;
+            if (Math.max(Math.abs(d[p] - m[p]), Math.abs(d[p + 1] - m[p + 1]), Math.abs(d[p + 2] - m[p + 2])) <= DIFF_T) agree++;
+          }
+          if (agree / group.length >= 0.5) where[i] = 1;
+        }
+        await tick();
+      }
+    }
+    for (const i of idx) out.set(i, { med, where });
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ per page
 /**
  * หน้าที่มีแม่แบบ
  * @param {{img, spans, hidden, imageRects}} pg  hidden = span ล่องหน (ลายมือที่ iPad แปลงเป็นตัวอักษร)
+ * @param cropHb0  ขอบล่างแถบหัวข้อสำหรับ "ตัดภาพ" เมื่อ hb0 ของแม่แบบเชื่อไม่ได้ (null = ใช้แบบเดิม)
+ *                 hb0 ยังใช้หาหัวข้อเหมือนเดิม
  * @returns {{title, hb, bb, note}}
  */
-export function analyseTemplatePage(pg, template, hb0) {
+export function analyseTemplatePage(pg, template, hb0, cropHb0 = null, chrome = null) {
   const { img, spans: sp } = pg;
   const H = img.h, W = img.w;
   const diff = diffMask(img, template, DIFF_T);
@@ -234,6 +440,7 @@ export function analyseTemplatePage(pg, template, hb0) {
   let titleSpans = [...head];
   let hb = hb0;
   let subtitle = "";
+  let subBottom = null;
   if (head.length) {
     const ref = head.reduce((a, b) => (b.size > a.size ? b : a));
     titleSpans = head.filter((s) => s.size >= ref.size * 0.7);
@@ -273,6 +480,7 @@ export function analyseTemplatePage(pg, template, hb0) {
           rest.length && rest[0].bbox[1] > lineBottom + 4) {
         subtitle = text.replace(/:+$/, "");
         hb = Math.trunc(lineBottom) + 2;
+        subBottom = hb;
       }
     }
   }
@@ -281,6 +489,23 @@ export function analyseTemplatePage(pg, template, hb0) {
   if (topImgs.length) {
     const x0 = Math.min(...topImgs.map((r) => r[0])), x1 = Math.max(...topImgs.map((r) => r[2]));
     if (x1 - x0 > W * 0.9) hb = Math.trunc(Math.max(...topImgs.map((r) => r[3]))) + 1;
+  }
+
+  // --- ขอบบนของภาพที่ตัด
+  let cropHb = hb;
+  if (cropHb0 != null) {
+    // แม่แบบเชื่อไม่ได้: ใช้แถบหัวข้อจริง + ตัวหัวข้อ (ไม่ตัดเนื้อหาบรรทัดแรกทิ้ง)
+    cropHb = Math.max(cropHb0, ...titleSpans.map((s) => Math.trunc(s.bbox[3]) + 1), ...(subBottom ? [subBottom] : []));
+    const wide = (pg.imageRects || []).filter((r) => r[1] < cropHb0 && r[3] < H * 0.3 && r[3] > cropHb);
+    if (wide.length && Math.max(...wide.map((r) => r[2])) - Math.min(...wide.map((r) => r[0])) > W * 0.9)
+      cropHb = Math.trunc(Math.max(...wide.map((r) => r[3]))) + 1;
+    // หน้านี้ไม่มีแถบหัวข้อ (เช่น รูปเต็มหน้า) → ไม่ตัดด้านบน
+    if (!head.length && cropHb > 0) {
+      const top = clean(diff.subarray(0, Math.min(cropHb, H) * W), W, Math.min(cropHb, H));
+      let c = 0;
+      for (let i = 0; i < top.length; i++) c += top[i];
+      if (c / top.length > 0.15) cropHb = 0;
+    }
   }
 
   let title = joinTitle(titleSpans);
@@ -317,13 +542,13 @@ export function analyseTemplatePage(pg, template, hb0) {
   const hidden = (pg.hidden || []).filter((t) => t.bbox[3] <= hb + 4);
   const note = hidden.length > 0 || notePx > 60;
 
-  const body = clean(diff, W, H);
-  body.fill(0, 0, Math.min(hb, H) * W);
-  return { title, hb, bb: bbox(body, W, H), note };
+  const body = clean(dropChrome(diff, img, chrome), W, H);
+  body.fill(0, 0, Math.min(cropHb, H) * W);
+  return { title, hb: cropHb, bb: bbox(keepCentral(body, W, H, cropHb), W, H), note };
 }
 
 /** หน้าที่ไม่มีแม่แบบ (หน้าปก, ตารางเต็มหน้า ฯลฯ) */
-export function analysePlainPage(pg) {
+export function analysePlainPage(pg, chrome = null) {
   const { img, spans: sp } = pg;
   const { w: W, h: H, data } = img;
   const hists = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
@@ -337,7 +562,8 @@ export function analysePlainPage(pg) {
     const [x0, y0, x1, y1] = s.bbox.map(pyRound);
     clearRect(diff, W, H, x0 - 2, y0 - 2, x1 + 2, y1 + 2);
   }
-  return { title: biggestText(sp, H), hb: 0, bb: bbox(clean(diff, W, H), W, H), note: false };
+  const body = clean(dropChrome(diff, img, chrome), W, H);
+  return { title: biggestText(sp, H), hb: 0, bb: bbox(keepCentral(body, W, H, 0), W, H), note: false };
 }
 
 export function biggestText(sp, H) {
@@ -396,23 +622,26 @@ export async function analyseDocument(pages, onProgress = () => {}) {
   for (const g of groups) {
     if (g.length < 3) continue;
     await tick();
-    const t = medianTemplate(g.map((i) => imgs[i]));
+    const gi = g.map((i) => imgs[i]);
+    const t = medianTemplate(gi);
     const { hb } = headerBottomOf(t);
-    for (const i of g) tmplOf.set(i, { t, hb });
+    // hb ชนเพดาน 30% = หาไม่ได้จริง (พื้นสไลด์หลายสี) → ใช้แถบหัวข้อแบบสำรองตอนตัดภาพ
+    const cropHb0 = hb >= Math.trunc(t.h * 0.3) ? staticHeaderBottom(gi, t) : null;
+    for (const i of g) tmplOf.set(i, { t, hb, cropHb0 });
   }
+  const chromeOf = await docChrome(imgs, tick);
   const out = [];
   for (let i = 0; i < pages.length; i++) {
     const pg = pages[i];
     const { w: W, h: H } = pg.img;
     let res, kind;
     const tm = tmplOf.get(i);
-    if (tm && tm.hb > 0) { res = analyseTemplatePage(pg, tm.t, tm.hb); kind = "slide"; }
-    else { res = analysePlainPage(pg); kind = "plain"; }
+    const chrome = chromeOf.get(i) || null;
+    if (tm && tm.hb > 0) { res = analyseTemplatePage(pg, tm.t, tm.hb, tm.cropHb0, chrome); kind = "slide"; }
+    else { res = analysePlainPage(pg, chrome); kind = "plain"; }
     let { title, hb, bb, note } = res;
     if (!bb) { bb = [0, hb, W, H]; kind = "empty"; }
-    let [x0, y0, x1, y1] = bb;
-    x0 = Math.max(0, x0 - PAD); y0 = Math.max(hb, y0 - PAD);
-    x1 = Math.min(W, x1 + PAD); y1 = Math.min(H, y1 + PAD);
+    const [x0, y0, x1, y1] = padBox(bb, hb, W, H, decoMask(pg.img, chrome));
     const sx = pg.widthPt / W, sy = pg.heightPt / H;
     out.push({ page: i + 1, title, kind, note, clip: [x0 * sx, y0 * sy, x1 * sx, y1 * sy] });
     onProgress(i + 1, pages.length);

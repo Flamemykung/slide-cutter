@@ -1,6 +1,6 @@
 // Service worker: เก็บทุกไฟล์ของแอปไว้ในเครื่อง เพื่อให้เปิดใช้ได้แม้ไม่มีเน็ต
 // ถ้าแก้ไฟล์ของแอป ให้เปลี่ยนเลขเวอร์ชันด้านล่าง เพื่อให้ iPad โหลดของใหม่
-const VERSION = "slide-cutter-v1";
+const VERSION = "slide-cutter-v2";
 
 const ASSETS = [
   "./",
